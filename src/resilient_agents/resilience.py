@@ -14,6 +14,7 @@ from enum import StrEnum
 class FailureKind(StrEnum):
     TIMEOUT = "timeout"
     RATE_LIMIT = "rate_limit"
+    QUOTA_EXHAUSTED = "quota_exhausted"  # daily request/token quota: retrying is pointless until reset
     SERVER_ERROR = "server_error"
     CONNECTION = "connection"
     MALFORMED_OUTPUT = "malformed_output"
@@ -79,6 +80,31 @@ class BudgetExceeded(ResilienceError):
 
 class ToolError(ResilienceError):
     kind = FailureKind.TOOL_ERROR
+
+
+class QuotaRegistry:
+    """Process-wide record of models whose *daily* quota is exhausted.
+
+    A per-minute 429 is worth a backoff. A per-day 429 is not: the model is unusable
+    until the provider's reset time, for every run on this API key. So it is blocked
+    globally until then, and every caller skips it without a network round trip."""
+
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self._until: dict[str, float] = {}
+
+    def block(self, model: str, seconds: float) -> None:
+        self._until[model] = max(self._until.get(model, 0), self.clock() + seconds)
+
+    def blocked_for(self, model: str) -> float:
+        left = self._until.get(model, 0) - self.clock()
+        return left if left > 0 else 0.0
+
+    def snapshot(self) -> dict[str, int]:
+        return {m: int(self.blocked_for(m)) for m in list(self._until) if self.blocked_for(m) > 0}
+
+
+QUOTAS = QuotaRegistry()
 
 
 # --------------------------------------------------------------------------- breaker

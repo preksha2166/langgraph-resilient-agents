@@ -14,16 +14,18 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
 from .chaos import ChaosInjector
-from .config import PRICING, Settings
+from .config import MODEL_LIMITS, PRICING, Settings
 from .events import emit
 from .providers import Provider
 from .resilience import (
     PROVIDER_FATAL,
+    QUOTAS,
     RETRYABLE_SAME_MODEL,
     AllModelsFailed,
     Attempt,
@@ -125,7 +127,11 @@ class ModelRouter:
 
     async def call(self, role: str, schema: type[BaseModel], messages: list[tuple[str, str]], *,
                    task_id: str | None = None, task_index: int | None = None,
-                   max_tokens: int = 900) -> CallResult:
+                   max_tokens: int = 900,
+                   validate: Callable[[BaseModel], str | None] | None = None) -> CallResult:
+        """`validate` is a semantic check run after the schema parses (e.g. "the prose
+        stops mid-sentence"). A non-None return is treated as malformed output, so it
+        gets the same self-repair-then-fallback path as invalid JSON."""
         chain = self.settings.chains[role]
         attempts: list[Attempt] = []
         fallbacks: list[str] = []
@@ -138,6 +144,13 @@ class ModelRouter:
                 emit("fallback", role=role, task_id=task_id, to_model=model, from_model=chain[mi - 1])
             br = self.breaker(model)
             msgs = list(messages)
+            real = self.provider.name != "simulated"
+            if real and (left := QUOTAS.blocked_for(model)) > 0:
+                attempts.append(Attempt(role, model, 0, FailureKind.QUOTA_EXHAUSTED,
+                                        f"daily quota exhausted for {model}; resets in {int(left)}s", task_id))
+                emit("circuit_skip", role=role, task_id=task_id, model=model, reason="quota",
+                     resets_in_s=int(left))
+                continue
 
             for n in range(self.settings.attempts_per_model):
                 if not br.allow():
@@ -157,25 +170,39 @@ class ModelRouter:
                         raise LLMCallError("[chaos] model returned invalid JSON: Expecting ',' delimiter: "
                                            "line 4 column 3 (char 211)", kind=FailureKind.MALFORMED_OUTPUT)
 
-                    bucket = (_NoLimit() if self.provider.name == "simulated"
-                              else _bucket(model, self.settings.tokens_per_minute))
-                    reserve = est_in + max_tokens // 2
+                    limits = MODEL_LIMITS.get(model, {})
+                    out_cap = min(max_tokens, limits.get("max_out") or max_tokens)
+                    sim = self.provider.name == "simulated"
+                    bucket = _NoLimit() if sim else _bucket(model, self.settings.tokens_per_minute)
+                    # Some models also have a small output-tokens/minute budget (qwen: 1000).
+                    obucket = (_bucket(f"{model}#out", limits["otpm"]) if limits.get("otpm") and not sim
+                               else _NoLimit())
+                    reserve = est_in + out_cap // 2
+                    if (ow := obucket.wait_time(out_cap)) > 0.5:
+                        emit("throttle", role=role, task_id=task_id, model=model, wait_s=round(ow, 1))
                     if (w := bucket.wait_time(reserve)) > 0.5:
                         emit("throttle", role=role, task_id=task_id, model=model, wait_s=round(w, 1))
                     async with _semaphore(model, self.settings.per_model_concurrency):
+                        await obucket.acquire(out_cap)
                         await bucket.acquire(reserve)
                         try:
-                            comp = await self.provider.complete(model, msgs, schema, max_tokens,
+                            comp = await self.provider.complete(model, msgs, schema, out_cap,
                                                                 self.settings.llm_timeout_s)
                         except LLMCallError as e:
                             bucket.settle(reserve, reserve)
+                            obucket.settle(out_cap, out_cap)
                             if e.kind is FailureKind.RATE_LIMIT:
                                 bucket.drain()
+                                obucket.drain()
                             raise
                         bucket.settle(reserve, comp.input_tokens + comp.output_tokens)
+                        obucket.settle(out_cap, comp.output_tokens)
 
                     if comp.parsed is None:
                         raise LLMCallError(f"output failed schema validation: {comp.parse_error or 'empty'}",
+                                           kind=FailureKind.MALFORMED_OUTPUT)
+                    if validate is not None and (problem := validate(comp.parsed)):
+                        raise LLMCallError(f"output failed semantic validation: {problem}",
                                            kind=FailureKind.MALFORMED_OUTPUT)
                 except LLMCallError as e:
                     latency = int((time.perf_counter() - t0) * 1000)
@@ -191,6 +218,12 @@ class ModelRouter:
 
                     if e.kind in PROVIDER_FATAL:
                         raise AllModelsFailed(role, [x.as_dict() for x in attempts]) from e
+                    if e.kind is FailureKind.QUOTA_EXHAUSTED:
+                        wait = e.retry_after or 3600.0
+                        if not injected:
+                            QUOTAS.block(model, wait)
+                        emit("circuit_open", model=model, cooldown_s=int(wait), reason="quota")
+                        break  # retrying a daily quota is pointless; next model
                     if e.kind not in RETRYABLE_SAME_MODEL or n + 1 >= self.settings.attempts_per_model:
                         break  # give up on this model
                     if e.kind is FailureKind.MALFORMED_OUTPUT:

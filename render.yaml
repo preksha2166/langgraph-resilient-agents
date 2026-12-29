@@ -22,7 +22,10 @@ services:
         value: resilient-agents
       # Public-demo guardrails: protect the free Groq quota.
       - key: RA_RUNS_PER_IP_PER_HOUR
-        value: "8"
+        value: "4"
+      # Groq free tier = 100 requests/day per model; a run makes ~6-12. Keep headroom.
+      - key: RA_LIVE_RUNS_PER_DAY
+        value: "12"
       - key: RA_MAX_CONCURRENT_RUNS
         value: "2"
       - key: RA_CHECKPOINT_DB

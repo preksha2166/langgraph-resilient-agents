@@ -33,6 +33,20 @@ PRICING: dict[str, tuple[float, float]] = {
     QWEN_27B: (0.20, 0.60),
 }
 
+# Whether to use strict (constrained) JSON decoding. gpt-oss needs it, or it echoes the
+# schema back. qwen under strict mode truncated long string fields mid-word (finish_reason
+# "stop", always about 200 tokens), so it runs non-strict and a validator checks the prose.
+STRICT_JSON: dict[str, bool] = {GPT_OSS_120B: True, GPT_OSS_20B: True, QWEN_27B: False}
+
+# Free-tier limits measured from Groq's 429 responses (per model, per API key).
+# rpd = requests/day, otpm = output tokens/minute (None = only the shared TPM applies),
+# max_out = cap on max_tokens so one request can never exceed the model's output budget.
+MODEL_LIMITS: dict[str, dict] = {
+    GPT_OSS_120B: {"rpd": 100, "otpm": None, "max_out": 1600},
+    GPT_OSS_20B: {"rpd": 100, "otpm": None, "max_out": 1600},
+    QWEN_27B: {"rpd": 100, "otpm": 1000, "max_out": 600},
+}
+
 # Model-specific request options.
 MODEL_OPTIONS: dict[str, dict] = {
     GPT_OSS_120B: {"reasoning_effort": "low"},

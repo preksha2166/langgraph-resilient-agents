@@ -183,7 +183,7 @@ button.okbtn { background: var(--ok); color: #062; border: 0; border-radius: 8px
 .model { display: flex; justify-content: space-between; align-items: center; background: var(--panel-2); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 10px; font-family: var(--mono); font-size: 11.5px; }
 .model .st { font: 600 10px Inter; letter-spacing: .05em; text-transform: uppercase; }
-.model .st.closed { color: var(--ok); } .model .st.open { color: var(--bad); } .model .st.flaky { color: var(--warn); } .model .st.idle { color: var(--muted); }
+.model .st.closed { color: var(--ok); } .model .st.open { color: var(--bad); } .model .st.flaky { color: var(--warn); } .model .st.idle { color: var(--muted); } .model .st.quota { color: var(--bad); }
 
 /* ------------------------------------------------------------------ report */
 .report { font-size: 14px; line-height: 1.65; max-width: 900px; }

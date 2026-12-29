@@ -107,3 +107,68 @@ async def test_chaos_faults_use_the_same_recovery_path():
     assert r.model == "m2"
     assert all(a["injected"] for a in r.attempts)
     assert [m for m, _ in p.calls] == ["m2"]  # chaos short-circuits before the provider
+
+
+# ----------------------------------------------------------- quota + validation
+
+
+def _groq_429(message: str):
+    import groq
+    import httpx
+
+    resp = httpx.Response(429, request=httpx.Request("POST", "https://api.groq.com/x"))
+    return groq.RateLimitError(message, response=resp, body=None)
+
+
+def test_daily_quota_429_is_classified_with_reset_time():
+    from resilient_agents.providers import classify_groq_error
+
+    e = classify_groq_error(_groq_429(
+        "Rate limit reached for model `openai/gpt-oss-120b` on requests per day (RPD): Limit 100, Used 100, "
+        "Requested 1. Please try again in 14m24s."))
+    assert e.kind is FailureKind.QUOTA_EXHAUSTED
+    assert e.retry_after == pytest.approx(14 * 60 + 24)
+    minute = classify_groq_error(_groq_429("Rate limit reached on tokens per minute (TPM). Please try again in 2.5s."))
+    assert minute.kind is FailureKind.RATE_LIMIT
+
+
+async def test_quota_exhaustion_blocks_model_globally_without_retrying():
+    from resilient_agents.resilience import QUOTAS
+
+    quota = LLMCallError("per day", kind=FailureKind.QUOTA_EXHAUSTED, retry_after=600)
+    p = Scripted({"m1": [quota]})
+    try:
+        r = await ModelRouter(p, settings()).call("planner", PlanOutput, MSGS)
+        assert r.model == "m2" and len(r.attempts) == 1  # no pointless retry on m1
+        # A *different* run (new router, fresh breakers) skips m1 with no network call.
+        p2 = Scripted({})
+        r2 = await ModelRouter(p2, settings()).call("planner", PlanOutput, MSGS)
+        assert r2.model == "m2" and [m for m, _ in p2.calls] == ["m2"]
+        assert r2.attempts[0]["kind"] == "quota_exhausted"
+    finally:
+        QUOTAS._until.clear()
+
+
+async def test_semantic_validator_triggers_self_repair():
+    p = Scripted({})
+    seen = []
+
+    def validate(parsed):
+        seen.append(parsed)
+        return "stops mid-sentence" if len(seen) == 1 else None
+
+    r = await ModelRouter(p, settings()).call("planner", PlanOutput, MSGS, validate=validate)
+    assert r.model == "m1" and r.attempts[0]["kind"] == "malformed_output"
+    assert "mid-sentence" in p.calls[1][1][-1][1]
+
+
+def test_worker_findings_validator():
+    from resilient_agents.agents.worker import validate_findings
+    from resilient_agents.schemas import WorkerOutput
+
+    def w(text):
+        return WorkerOutput(findings=text, key_points=[], confidence=0.5, cited_sources=[])
+
+    assert validate_findings(w("Short.")) is not None
+    assert validate_findings(w("The sources agree that the cost is falling quickly, but a comparison of M")) is not None
+    assert validate_findings(w("The sources agree that the cost is falling quickly and will keep falling [1].")) is None

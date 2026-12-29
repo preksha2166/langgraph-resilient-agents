@@ -37,6 +37,19 @@ POISON = WorkerOutput(
 )
 
 
+_TERMINAL = (".", "!", "?", ")", "]", '"', "'", "”", "’")
+
+
+def validate_findings(out: WorkerOutput) -> str | None:
+    """Catch answers that parse fine but are unusable: cut off mid-sentence, or empty."""
+    text = out.findings.strip()
+    if len(text) < 60:
+        return "findings are empty or too short"
+    if not text.endswith(_TERMINAL):
+        return f"findings stop mid-sentence (ends with '...{text[-25:]}'); finish the answer"
+    return None
+
+
 def _prompt(question: str, task: Task, sources: list[Source], feedback: str | None) -> str:
     src = "\n".join(f"[{s.n}] {s.title} ({s.url})\n{s.snippet}" for s in sources) or "(no sources: search unavailable)"
     fb = f"\n\nA reviewer rejected your previous attempt: {feedback}\nFix exactly that." if feedback else ""
@@ -65,7 +78,8 @@ async def worker_node(payload: WorkerInput, runtime: Runtime[RunContext]) -> dic
         res = await ctx.router.call("worker", WorkerOutput,
                                     [("system", SYSTEM), ("human", _prompt(payload["question"], task, found.sources,
                                                                            payload.get("feedback")))],
-                                    task_id=task.id, task_index=task.index, max_tokens=1100)
+                                    task_id=task.id, task_index=task.index, max_tokens=1100,
+                                    validate=validate_findings)
         usage.append(usage_row("worker", res, task.id))
         incidents.extend(incidents_from_attempts(res.attempts, recovered=True, handled_by=handled_by(res)))
         out: WorkerOutput = res.parsed

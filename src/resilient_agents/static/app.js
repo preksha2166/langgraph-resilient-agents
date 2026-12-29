@@ -41,6 +41,12 @@ async function boot() {
   const [health, scenarios] = await Promise.all([fetch("/api/health").then((r) => r.json()), fetch("/api/scenarios").then((r) => r.json())]);
   UI.health = health; UI.scenarios = scenarios;
   if (!health.groq) { UI.provider = "simulated"; $("#provider").children[0].disabled = true; $("#provider").children[0].title = "No GROQ_API_KEY on the server"; }
+  const workerModels = (health.chains?.worker) || [];
+  const quotaOut = workerModels.length && workerModels.every((m) => (health.quota_blocked || {})[m]);
+  if (health.groq && (quotaOut || health.live_runs_today >= health.live_runs_per_day)) {
+    UI.provider = "simulated";
+    $("#run-hint").textContent = "Live Groq quota for today is used up (free tier: 100 requests/day per model). Simulated mode runs every failure path for free.";
+  }
   [...$("#provider").children].forEach((b) => b.classList.toggle("on", b.dataset.v === UI.provider));
   renderHealth();
   renderScenarios();
@@ -174,8 +180,8 @@ const HANDLERS = {
   llm_error(e) { const t = taskOf(e); if (t) { popDot(t); t.dots.push(e.injected ? "c" : "e"); renderWorkers(); } model(e.model, "flaky"); },
   retry(e) { const t = taskOf(e); if (t) { t.status = "retrying"; t.dots.push("r0"); renderWorkers(); } },
   fallback(e) { const t = taskOf(e); if (t) { if (!t.fallbacks.includes(e.to_model)) t.fallbacks.push(e.to_model); t.dots.push("r0"); renderWorkers(); } },
-  circuit_open(e) { model(e.model, "open"); },
-  circuit_skip(e) { model(e.model, "open"); },
+  circuit_open(e) { model(e.model, e.reason === "quota" ? "quota" : "open"); },
+  circuit_skip(e) { model(e.model, e.reason === "quota" ? "quota" : "open"); },
   llm_ok(e) { const t = taskOf(e); if (t) { popDot(t); t.dots.push("s"); t.model = e.model; renderWorkers(); } model(e.model, "closed"); },
   tool_error(e) { const t = taskOf(e); if (t) { t.dots.push(e.injected ? "c" : "e"); renderWorkers(); } },
   worker_done(e) {
@@ -219,7 +225,8 @@ const HANDLERS = {
   async run_end(e) {
     setStatus(e.status);
     $("#run").disabled = false;
-    if (e.status === "awaiting_approval" || e.status === "crashed") return;
+    if (e.status === "crashed") { $("#tiles").innerHTML = `<p class="muted">Crashed. Resume from the checkpoint to finish the run.</p>`; return; }
+    if (e.status === "awaiting_approval") { $("#tiles").innerHTML = `<p class="muted">Paused for human approval.</p>`; return; }
     const r = await fetch(`/api/runs/${S.id}`).then((x) => x.json());
     renderFinal(r, e.duration_s);
   },
@@ -236,7 +243,8 @@ function nodeState(n, cls, html) {
 function model(m, st) {
   if (!m) return;
   const cur = S.models[m];
-  if (st === "flaky" && cur === "open") return;
+  if (st === "flaky" && (cur === "open" || cur === "quota")) return;
+  if (cur === "quota" && st !== "closed") return;
   if (st === "closed" && cur === "open") st = "closed"; // half-open probe succeeded
   S.models[m] = st;
   renderModels(S.models);
@@ -244,9 +252,10 @@ function model(m, st) {
 
 function renderModels(state) {
   const all = new Set(Object.values(UI.health?.chains || {}).flat());
-  const label = { closed: "healthy", open: "circuit open", flaky: "errors", idle: "idle" };
+  const label = { closed: "healthy", open: "circuit open", flaky: "errors", idle: "idle", quota: "daily quota used" };
+  const blocked = UI.health?.quota_blocked || {};
   $("#models").innerHTML = [...all].map((m) => {
-    const st = state[m] || "idle";
+    const st = state[m] || (blocked[m] ? "quota" : "idle");
     return `<div class="model"><span>${esc(m)}</span><span class="st ${st}">${label[st]}</span></div>`;
   }).join("");
 }
@@ -293,8 +302,10 @@ function fmt(e) {
     case "retry": return ["warn", "↻", `${tid}retry in ${e.delay_s}s (${e.reason})`];
     case "repair": return ["warn", "🔧", `${tid}self-repair: parse error fed back to the model`];
     case "fallback": return ["warn", "⇢", `${tid}${e.role} falls back to ${short(e.to_model)}`];
-    case "circuit_open": return ["error", "⛔", `circuit OPEN for ${short(e.model)} (${e.cooldown_s}s cooldown)`];
-    case "circuit_skip": return ["info", "⤼", `${tid}skipped ${short(e.model)} (circuit open, no wait)`];
+    case "circuit_open": return e.reason === "quota"
+      ? ["error", "⛔", `${short(e.model)} daily quota exhausted · blocked for ${Math.round(e.cooldown_s / 60)} min (all runs)`]
+      : ["error", "⛔", `circuit OPEN for ${short(e.model)} (${e.cooldown_s}s cooldown)`];
+    case "circuit_skip": return ["info", "⤼", `${tid}skipped ${short(e.model)} (${e.reason === "quota" ? "daily quota used" : "circuit open"}, no wait)`];
     case "throttle": return ["info", "⏳", `${tid}rate limiter: waiting ${e.wait_s}s for ${short(e.model)}`];
     case "llm_ok": return ["ok", "✓", `${tid}${e.role}@${short(e.model)} ok · ${e.latency_ms}ms · ${e.tokens} tok`];
     case "degraded": return ["warn", "◐", `${tid}degraded: ${e.reason}`];

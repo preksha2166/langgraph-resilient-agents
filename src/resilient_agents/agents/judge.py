@@ -29,6 +29,9 @@ For EACH subtask:
 - Score 6-7 if the findings answer the instructions with claims the excerpts support, even if some
   detail is missing. 8-10 if they are complete, specific and well supported.
 - Honestly saying the sources don't cover something is GOOD and is not a defect.
+- If an output is marked "search was down", there are no excerpts to check against. Judge it on
+  relevance, internal consistency and plausibility instead (max 7). Do not reject it just for being
+  unverified; the pipeline already labels it as unverified.
 - Do NOT penalise citation style, missing page numbers, report dates or the [n] format.
 'issues': one or two concrete, fixable problems (sent back to the worker as feedback), or 'none'."""
 

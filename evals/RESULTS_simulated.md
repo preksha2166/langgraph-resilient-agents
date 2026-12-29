@@ -4,8 +4,8 @@
 
 | mode | answered | met expected outcome | mean judge score | mean latency | mean tokens | total est. cost |
 |---|---|---|---|---|---|---|
-| **resilient** | 24/24 | 24/24 | 7.7 | 2.4s | 3,551 | $0.0181 |
-| **naive** | 16/24 | 8/24 | 7.2 | 1.4s | 2,068 | $0.0107 |
+| **resilient** | 24/24 | 24/24 | 7.7 | 2.5s | 3,636 | $0.0184 |
+| **naive** | 16/24 | 8/24 | 7.2 | 1.5s | 2,105 | $0.0109 |
 
 ## Per scenario
 

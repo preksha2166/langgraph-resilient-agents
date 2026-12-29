@@ -15,7 +15,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
-from .config import MODEL_OPTIONS
+from .config import MODEL_OPTIONS, STRICT_JSON
 from .resilience import FailureKind, LLMCallError
 from .schemas import JudgeOutput, PlanOutput, SynthesisOutput, WorkerOutput
 
@@ -52,6 +52,15 @@ def classify_groq_error(exc: Exception) -> LLMCallError:
         except (TypeError, ValueError):
             retry_after = None
 
+    low_msg = msg.lower()
+    if isinstance(exc, groq.RateLimitError) and ("per day" in low_msg or "(rpd)" in low_msg or "(tpd)" in low_msg):
+        m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?", low_msg)
+        secs = None
+        if m and any(m.groups()):
+            h, mi, s = (float(x) if x else 0.0 for x in m.groups())
+            secs = h * 3600 + mi * 60 + s
+        return LLMCallError(msg, kind=FailureKind.QUOTA_EXHAUSTED, retry_after=secs or 3600.0)
+
     if isinstance(exc, groq.APITimeoutError) or isinstance(exc, asyncio.TimeoutError | TimeoutError):
         kind = FailureKind.TIMEOUT
     elif isinstance(exc, groq.RateLimitError):
@@ -84,8 +93,9 @@ class GroqProvider:
         llm = ChatGroq(model=model, temperature=0.2, max_retries=0, max_tokens=max_tokens,
                        request_timeout=timeout, **MODEL_OPTIONS.get(model, {}))
         # strict=True turns on constrained decoding. Without it gpt-oss-20b often echoes the
-        # JSON *schema* back instead of an instance of it (seen in about 2 of 3 worker calls).
-        structured = llm.with_structured_output(schema, method="json_schema", strict=True, include_raw=True)
+        # JSON *schema* back instead of an instance of it (3 of 3 calls in an isolated test).
+        structured = llm.with_structured_output(schema, method="json_schema", strict=STRICT_JSON.get(model, True),
+                                                include_raw=True)
         try:
             out = await asyncio.wait_for(structured.ainvoke(messages), timeout=timeout)
         except Exception as exc:  # map SDK errors into our taxonomy

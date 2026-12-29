@@ -29,11 +29,15 @@ from .chaos import SCENARIOS, ChaosConfig, Fault, scenario_config
 from .config import get_settings
 from .context import RunContext, build_context
 from .graph import build_graph
+from .resilience import QUOTAS
 from .telemetry import configure_tracing, tracing_status
 
 STATIC = Path(__file__).parent / "static"
 SETTINGS = get_settings()
 RUNS_PER_IP_PER_HOUR = int(os.getenv("RA_RUNS_PER_IP_PER_HOUR", "20"))
+# Groq's free tier allows 100 requests/day per model, and one run makes about 6-12 requests.
+LIVE_RUNS_PER_DAY = int(os.getenv("RA_LIVE_RUNS_PER_DAY", "40"))
+_live_runs: deque = deque()
 
 
 @dataclass
@@ -134,6 +138,20 @@ def _rate_limit(request: Request) -> None:
     hits.append(now)
 
 
+def _live_budget() -> None:
+    now = time.time()
+    while _live_runs and now - _live_runs[0] > 86400:
+        _live_runs.popleft()
+    blocked = QUOTAS.snapshot()
+    if all(m in blocked for m in SETTINGS.chains["worker"]):
+        raise HTTPException(429, "Every worker model has used its Groq daily quota (free tier: 100 requests/day "
+                                 f"per model; resets in ~{min(blocked.values()) // 60} min). Simulated mode still works.")
+    if len(_live_runs) >= LIVE_RUNS_PER_DAY:
+        raise HTTPException(429, "This demo's daily budget of live runs is used up (Groq free tier). "
+                                 "Simulated mode still works, or clone the repo and use your own key.")
+    _live_runs.append(now)
+
+
 def _active() -> int:
     return sum(1 for r in RUNS.values() if r.status == "running")
 
@@ -161,7 +179,8 @@ async def index():
 async def health():
     return {"ok": True, "groq": SETTINGS.groq_available, "tavily": SETTINGS.tavily_available,
             "default_provider": SETTINGS.provider if SETTINGS.groq_available else "simulated",
-            "tracing": tracing_status(), "active_runs": _active(), "max_concurrent_runs": SETTINGS.max_concurrent_runs,
+            "tracing": tracing_status(), "active_runs": _active(), "quota_blocked": QUOTAS.snapshot(),
+            "live_runs_today": len(_live_runs), "live_runs_per_day": LIVE_RUNS_PER_DAY, "max_concurrent_runs": SETTINGS.max_concurrent_runs,
             "chains": SETTINGS.chains}
 
 
@@ -185,6 +204,7 @@ async def create_run(body: RunRequest, request: Request):
     provider = body.provider or ("groq" if SETTINGS.groq_available else "simulated")
     if provider == "groq":
         _rate_limit(request)
+        _live_budget()
     chaos = ChaosConfig(faults=body.faults) if body.faults is not None else scenario_config(body.scenario)
     ctx = build_context(chaos=chaos, provider=provider, n_workers=body.workers,
                         require_approval=body.require_approval, settings=get_settings())
