@@ -37,14 +37,31 @@ from .resilience import (
 )
 
 # Process-wide: Groq's quota is per API key, not per run, so every run shares these.
-_BUCKETS: dict[str, TokenBucket] = {}
+_BUCKETS: dict[tuple[str, int], TokenBucket] = {}
 _SEMAPHORES: dict[tuple[int, str], asyncio.Semaphore] = {}
 
 
 def _bucket(model: str, tpm: int) -> TokenBucket:
-    if model not in _BUCKETS:
-        _BUCKETS[model] = TokenBucket(tpm)
-    return _BUCKETS[model]
+    key = (model, tpm)
+    if key not in _BUCKETS:
+        _BUCKETS[key] = TokenBucket(tpm)
+    return _BUCKETS[key]
+
+
+class _NoLimit:
+    """The simulated provider has no quota, so it must not drain the real buckets."""
+
+    def wait_time(self, amount):
+        return 0.0
+
+    async def acquire(self, amount):
+        return 0.0
+
+    def settle(self, reserved, actual):
+        pass
+
+    def drain(self):
+        pass
 
 
 def _semaphore(model: str, n: int) -> asyncio.Semaphore:
@@ -140,7 +157,8 @@ class ModelRouter:
                         raise LLMCallError("[chaos] model returned invalid JSON: Expecting ',' delimiter: "
                                            "line 4 column 3 (char 211)", kind=FailureKind.MALFORMED_OUTPUT)
 
-                    bucket = _bucket(model, self.settings.tokens_per_minute)
+                    bucket = (_NoLimit() if self.provider.name == "simulated"
+                              else _bucket(model, self.settings.tokens_per_minute))
                     reserve = est_in + max_tokens // 2
                     if (w := bucket.wait_time(reserve)) > 0.5:
                         emit("throttle", role=role, task_id=task_id, model=model, wait_s=round(w, 1))

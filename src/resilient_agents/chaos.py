@@ -72,11 +72,11 @@ class ChaosInjector:
         self.log: list[dict] = []
 
     # ---------------------------------------------------------------- matching
-    def _take(self, targets: list[str], kinds: set[str]) -> Fault | None:
+    def _take(self, targets: list[str], kinds: set[str], **info) -> Fault | None:
         for live in self._live:
             if live.fault.target in targets and live.fault.kind in kinds and live.armed():
                 live.fired += 1
-                entry = {"target": live.fault.target, "kind": live.fault.kind, "n": live.fired}
+                entry = {"target": live.fault.target, "kind": live.fault.kind, "n": live.fired, **info}
                 self.log.append(entry)
                 if self.on_inject:
                     self.on_inject(entry)
@@ -94,7 +94,8 @@ class ChaosInjector:
         """Called by the router right before a model call. May raise; may return
         'malformed' so the router hands back a corrupted payload."""
         targets = self._role_targets(role, task_index) + [f"model:{model}"]
-        f = self._take(targets, {"timeout", "rate_limit", "server_error", "outage", "malformed"})
+        f = self._take(targets, {"timeout", "rate_limit", "server_error", "outage", "malformed"},
+                       role=role, task_index=task_index, model=model)
         if f is None:
             return None
         if f.kind == "timeout":
@@ -108,19 +109,20 @@ class ChaosInjector:
         return "malformed"
 
     def maybe_crash_agent(self, role: str, task_index: int | None) -> None:
-        if self._take(self._role_targets(role, task_index), {"crash"}):
+        if self._take(self._role_targets(role, task_index), {"crash"}, role=role, task_index=task_index):
             who = f"worker {task_index}" if role == "worker" else role
             raise AgentCrash(f"[chaos] {who} crashed (unhandled exception in agent code)")
 
     def should_poison(self, task_index: int) -> bool:
-        return self._take([f"worker:{task_index}", "worker:*"], {"poison"}) is not None
+        return self._take([f"worker:{task_index}", "worker:*"], {"poison"}, role="worker",
+                          task_index=task_index) is not None
 
     def before_search(self, task_index: int) -> None:
-        if self._take(["search", f"search:{task_index}"], {"tool_outage"}):
+        if self._take(["search", f"search:{task_index}"], {"tool_outage"}, role="search", task_index=task_index):
             raise ToolError("[chaos] search API returned 502 Bad Gateway")
 
     def maybe_crash_node(self, node: str) -> None:
-        if self._take([f"node:{node}"], {"hard_crash"}):
+        if self._take([f"node:{node}"], {"hard_crash"}, role=node):
             raise RuntimeError(f"[chaos] process crashed inside '{node}' node")
 
 

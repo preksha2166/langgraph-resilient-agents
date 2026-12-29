@@ -47,4 +47,4 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
-ignore = ["E501"]
+ignore = ["E501", "ASYNC109"]  # provider interface takes an explicit per-call timeout

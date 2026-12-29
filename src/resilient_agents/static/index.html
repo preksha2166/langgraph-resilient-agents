@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Resilient Agents · LangGraph chaos lab</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⚡</span>
+      <div>
+        <h1>Resilient Agents</h1>
+        <p>Planner → parallel workers → judge, on LangGraph. Break any part and watch the run recover.</p>
+      </div>
+    </div>
+    <div class="pills" id="health-pills"></div>
+  </header>
+
+  <main class="layout">
+    <!-- ============================== controls ============================== -->
+    <aside class="panel controls">
+      <label class="lbl" for="question">Research question</label>
+      <textarea id="question" rows="3" maxlength="300">Is nuclear power cheaper than utility-scale solar in 2026, once storage is included?</textarea>
+      <div class="chips" id="samples"></div>
+
+      <div class="row two">
+        <div>
+          <span class="lbl">LLM provider</span>
+          <div class="seg" id="provider">
+            <button data-v="groq" class="on">Live (Groq)</button>
+            <button data-v="simulated">Simulated $0</button>
+          </div>
+        </div>
+        <div>
+          <label class="lbl" for="workers">Workers: <b id="workers-v">3</b></label>
+          <input type="range" id="workers" min="2" max="5" value="3" />
+        </div>
+      </div>
+
+      <div class="lbl-row">
+        <span class="lbl">Chaos scenario</span>
+        <button class="link" id="toggle-custom">custom faults</button>
+      </div>
+      <div class="scenarios" id="scenarios"></div>
+
+      <div class="custom hidden" id="custom">
+        <div id="fault-rows"></div>
+        <button class="ghost small" id="add-fault">+ add fault</button>
+        <p class="hint">Targets: <code>worker:1</code>, <code>worker:*</code>, <code>planner</code>, <code>judge</code>,
+          <code>synthesizer</code>, <code>search</code>, <code>model:openai/gpt-oss-20b</code>, <code>node:judge</code>. Times −1 = always.</p>
+      </div>
+
+      <label class="check"><input type="checkbox" id="approval" /> Pause for human approval if the answer is degraded</label>
+
+      <button class="primary" id="run">Run pipeline</button>
+      <p class="hint center" id="run-hint"></p>
+    </aside>
+
+    <!-- ============================== stage ============================== -->
+    <section class="stage-area">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Pipeline</h2>
+          <div class="head-actions">
+            <span class="run-status" id="run-status">idle</span>
+            <button class="ghost small" id="show-graph">LangGraph view</button>
+          </div>
+        </div>
+        <div id="banner"></div>
+        <div class="pipeline" id="pipeline">
+          <div class="node" id="n-planner"><div class="node-title">Planner</div><div class="node-body muted">Breaks the question into independent subtasks</div></div>
+          <div class="edge"></div>
+          <div class="workers" id="n-workers"><div class="node ghostnode"><div class="node-title">Workers</div><div class="node-body muted">One per subtask, running in parallel via <code>Send</code></div></div></div>
+          <div class="edge"></div>
+          <div class="node" id="n-judge"><div class="node-title">Judge</div><div class="node-body muted">Scores outputs; a coded policy decides what happens next</div></div>
+          <div class="edge"></div>
+          <div class="node" id="n-synth"><div class="node-title">Synthesizer</div><div class="node-body muted">Writes the answer from accepted findings only</div></div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="panel">
+          <div class="panel-head"><h2>Live event log</h2><span class="muted small" id="ev-count"></span></div>
+          <ol class="timeline" id="timeline"></ol>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Reliability scorecard</h2></div>
+          <div class="tiles" id="tiles"><p class="muted">Run the pipeline to see metrics.</p></div>
+          <h3 class="sub">Model health (circuit breakers)</h3>
+          <div class="models" id="models"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Answer</h2><span class="muted small" id="report-meta"></span></div>
+        <article class="report" id="report"><p class="muted">The final answer appears here.</p></article>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Incident log</h2><span class="muted small">every fault, and what handled it</span></div>
+        <div class="table-wrap"><table class="incidents" id="incidents"><tbody><tr><td class="muted">No incidents yet.</td></tr></tbody></table></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="graph-dialog">
+    <div class="panel-head"><h2>Compiled LangGraph</h2><button class="ghost small" onclick="this.closest('dialog').close()">close</button></div>
+    <pre class="mermaid" id="mermaid"></pre>
+  </dialog>
+
+  <footer class="foot">
+    LangGraph · Groq (gpt-oss-120b / gpt-oss-20b / qwen3.8-27b) · Tavily · FastAPI SSE ·
+    <a href="https://github.com/preksha2166/langgraph-resilient-agents" target="_blank" rel="noopener">source on GitHub</a>
+  </footer>
+</body>
+</html>

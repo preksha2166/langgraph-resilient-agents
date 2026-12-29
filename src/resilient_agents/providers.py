@@ -93,6 +93,11 @@ class GroqProvider:
         raw = out.get("raw")
         usage = getattr(raw, "usage_metadata", None) or {}
         err = out.get("parsing_error")
+        finish = (getattr(raw, "response_metadata", None) or {}).get("finish_reason")
+        if finish == "length" and not err:
+            # Hit max_tokens: the JSON may still parse, but the prose inside is cut off.
+            err = "output was truncated at max_tokens; answer more concisely"
+            out["parsed"] = None
         return Completion(
             parsed=out.get("parsed"),
             raw_text=getattr(raw, "content", "") or "",

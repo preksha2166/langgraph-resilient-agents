@@ -23,7 +23,8 @@ from .common import handled_by, incident, incidents_from_attempts, usage_row
 SYSTEM = """You are a research worker. Answer ONE subtask using the numbered sources provided.
 Cite sources inline as [n]. Do not invent facts or URLs. If the sources do not cover something,
 say so plainly. If no sources are provided, answer from general knowledge, say clearly that the
-answer is unverified, and set confidence to 0.4 or lower."""
+answer is unverified, and set confidence to 0.4 or lower.
+Write findings as compact plain prose (no headings or bullet lists), 80-180 words."""
 
 # A confidently wrong, well-formed answer. Schema validation can't catch this; only the judge can.
 POISON = WorkerOutput(
@@ -64,7 +65,7 @@ async def worker_node(payload: WorkerInput, runtime: Runtime[RunContext]) -> dic
         res = await ctx.router.call("worker", WorkerOutput,
                                     [("system", SYSTEM), ("human", _prompt(payload["question"], task, found.sources,
                                                                            payload.get("feedback")))],
-                                    task_id=task.id, task_index=task.index, max_tokens=900)
+                                    task_id=task.id, task_index=task.index, max_tokens=1100)
         usage.append(usage_row("worker", res, task.id))
         incidents.extend(incidents_from_attempts(res.attempts, recovered=True, handled_by=handled_by(res)))
         out: WorkerOutput = res.parsed

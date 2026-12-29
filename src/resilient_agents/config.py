@@ -37,7 +37,7 @@ PRICING: dict[str, tuple[float, float]] = {
 MODEL_OPTIONS: dict[str, dict] = {
     GPT_OSS_120B: {"reasoning_effort": "low"},
     GPT_OSS_20B: {"reasoning_effort": "low"},
-    QWEN_27B: {},
+    QWEN_27B: {"reasoning_effort": "none"},
 }
 
 

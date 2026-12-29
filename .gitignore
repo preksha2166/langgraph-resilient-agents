@@ -5,3 +5,6 @@ __pycache__/
 *.sqlite
 *.db
 .pytest_cache/
+.claude/
+evals/*.log
+*.sqlite-*

@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      RA_PROVIDER: simulated
+      LANGSMITH_TRACING: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check src tests evals
+      - name: Unit + scenario + API tests
+        run: uv run pytest -q
+      - name: Chaos regression gate (every scenario must reach its expected outcome)
+        run: RA_BACKOFF_BASE=0.02 uv run python evals/run_evals.py --provider simulated --modes resilient,naive --assert-resilient

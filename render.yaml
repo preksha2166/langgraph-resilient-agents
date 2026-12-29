@@ -1,0 +1,29 @@
+# Render Blueprint: New > Blueprint > pick this repo. Paste the secret keys when asked.
+services:
+  - type: web
+    name: resilient-agents
+    runtime: python
+    plan: free
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: .venv/bin/uvicorn resilient_agents.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: LANGSMITH_API_KEY
+        sync: false
+      - key: LANGSMITH_TRACING
+        value: "true"
+      - key: LANGSMITH_PROJECT
+        value: resilient-agents
+      # Public-demo guardrails: protect the free Groq quota.
+      - key: RA_RUNS_PER_IP_PER_HOUR
+        value: "8"
+      - key: RA_MAX_CONCURRENT_RUNS
+        value: "2"
+      - key: RA_CHECKPOINT_DB
+        value: /tmp/checkpoints.sqlite
