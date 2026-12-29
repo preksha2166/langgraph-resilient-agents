@@ -182,10 +182,11 @@ class ModelRouter:
                     injected = injected or str(e).startswith("[chaos]")
                     a = Attempt(role, model, n + 1, e.kind, str(e), task_id, latency, injected)
                     attempts.append(a)
+                    was = br.state
                     state = br.record_failure(e.kind)
                     emit("llm_error", role=role, task_id=task_id, model=model, attempt=n + 1,
                          kind=e.kind.value, message=str(e)[:200], injected=injected)
-                    if state is BreakerState.OPEN and br.failures >= self.settings.breaker_threshold:
+                    if state is BreakerState.OPEN and was is not BreakerState.OPEN:
                         emit("circuit_open", model=model, cooldown_s=self.settings.breaker_cooldown_s)
 
                     if e.kind in PROVIDER_FATAL:
