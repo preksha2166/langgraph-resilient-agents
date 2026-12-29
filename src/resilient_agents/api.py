@@ -64,7 +64,8 @@ class RunRecord:
     def public(self) -> dict:
         state = self.outcome.state if self.outcome else {}
         summary = runner.summarize(state) if state else None
-        incidents = list(state.get("incidents", []))
+        rec_ok = runner.recovery_checker(state)
+        incidents = [{**i, "recovered_final": rec_ok(i)} for i in state.get("incidents", [])]
         # Process crashes happen *outside* any node, so they can't write to graph
         # state. Recover them from the event log instead.
         crashes = [e for e in self.events if e["type"] == "crash"]
@@ -72,7 +73,8 @@ class RunRecord:
         for c in crashes:
             incidents.insert(0, {"role": "process", "task_id": None, "model": None, "kind": "hard_crash",
                                  "message": c["error"], "injected": "[chaos]" in c["error"],
-                                 "recovered": survived, "handled_by": "resumed from SQLite checkpoint"})
+                                 "recovered": survived, "recovered_final": survived,
+                                 "handled_by": "resumed from SQLite checkpoint"})
         if summary and crashes:
             summary["faults_total"] += len(crashes)
             summary["faults_injected"] += sum(1 for c in crashes if "[chaos]" in c["error"])

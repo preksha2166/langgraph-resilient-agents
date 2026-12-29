@@ -4,6 +4,7 @@ deliberately *not* part of checkpointed state."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 
 from .chaos import ChaosConfig, ChaosInjector
@@ -34,7 +35,8 @@ def build_context(*, chaos: ChaosConfig | None = None, provider: str | None = No
     if s.provider == "groq" and not s.groq_available:
         s.provider = "simulated"
     injector = ChaosInjector(chaos or ChaosConfig(),
-                             on_inject=lambda e: emit("chaos", **e))
+                             on_inject=lambda e: emit("chaos", **e),
+                             simulated_hang_s=float(os.getenv("RA_CHAOS_HANG", "1.5")))
     prov = make_provider(s.provider)
     router = ModelRouter(prov, s, injector)
     search = SearchTool(s, injector, simulated=(s.provider == "simulated"))

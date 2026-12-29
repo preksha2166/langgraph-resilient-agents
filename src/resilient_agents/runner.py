@@ -84,6 +84,30 @@ async def answer_interrupt(graph, run_id: str, ctx: RunContext, approve: bool,
     return await _drive(graph, Command(resume={"approve": approve}), run_id, ctx, on_event, ["human"])
 
 
+def recovery_checker(state: dict):
+    """Returns f(incident) -> bool: was this fault recovered by the end of the run?
+
+    A call-level fault is recovered if the call eventually succeeded. A task-level fault
+    (crash, rejected output) is recovered if that task, or the task a re-plan created to
+    replace it, was accepted in the end."""
+    tasks = state.get("tasks", [])
+    accepted = set((state.get("decision") or {}).get("accepted", []))
+    replaced_by = {t["replaces"]: t["id"] for t in tasks if t.get("replaces")}
+
+    def recovered(i: dict) -> bool:
+        if i.get("recovered"):
+            return True
+        tid, seen = i.get("task_id"), set()
+        while tid and tid not in seen:
+            if tid in accepted:
+                return True
+            seen.add(tid)
+            tid = replaced_by.get(tid)
+        return False
+
+    return recovered
+
+
 def summarize(state: dict) -> dict:
     """Reliability scorecard for a finished run."""
     usage = state.get("usage", [])
@@ -102,22 +126,7 @@ def summarize(state: dict) -> dict:
         r["latency_ms"] += u["latency_ms"]
     tasks = state.get("tasks", [])
     results = state.get("results", {})
-    accepted = set((state.get("decision") or {}).get("accepted", []))
-    # A task's failure counts as recovered at graph level if the task, or the task
-    # a re-plan created to replace it, was accepted in the end.
-    replaced_by = {t["replaces"]: t["id"] for t in tasks if t.get("replaces")}
-
-    def _recovered(i: dict) -> bool:
-        if i.get("recovered"):
-            return True
-        tid = i.get("task_id")
-        seen = set()
-        while tid and tid not in seen:
-            if tid in accepted:
-                return True
-            seen.add(tid)
-            tid = replaced_by.get(tid)
-        return False
+    _recovered = recovery_checker(state)
 
     return {
         "status": state.get("status"),

@@ -8,3 +8,4 @@ __pycache__/
 .claude/
 evals/*.log
 *.sqlite-*
+video/out/

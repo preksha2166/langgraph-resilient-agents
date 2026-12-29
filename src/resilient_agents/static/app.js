@@ -363,8 +363,8 @@ function renderFinal(r, duration) {
   $("#incidents").innerHTML = `<thead><tr><th>agent</th><th>task</th><th>model</th><th>failure</th><th>source</th><th>handled by</th><th>recovered</th><th>detail</th></tr></thead><tbody>` +
     inc.map((i) => `<tr>
       <td>${esc(i.role)}</td><td class="mono">${esc(i.task_id || "-")}</td><td class="mono">${esc(short(i.model) || "-")}</td>
-      <td class="mono">${esc(i.kind)}</td><td>${i.injected ? '<span style="color:var(--chaos)">⚡ chaos</span>' : "real"}</td>
-      <td>${esc(i.handled_by)}</td><td class="${i.recovered ? "y" : "n"}">${i.recovered ? "yes" : "escalated"}</td>
+      <td class="mono">${esc(i.kind)}</td><td>${i.injected ? '<span style="color:var(--chaos)">⚡ chaos</span>' : (i.kind === "circuit_open" || i.kind === "quota_exhausted") ? '<span class="muted">breaker skip</span>' : "real"}</td>
+      <td>${esc(i.handled_by)}${!i.recovered && i.recovered_final ? ' <span class="muted">→ fixed by graph (retry / re-plan)</span>' : ""}</td><td class="${(i.recovered_final ?? i.recovered) ? "y" : "n"}">${(i.recovered_final ?? i.recovered) ? "yes" : "no"}</td>
       <td class="muted">${esc((i.message || "").slice(0, 110))}</td></tr>`).join("") + "</tbody>";
 }
 

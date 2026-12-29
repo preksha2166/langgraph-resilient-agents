@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import random
 import re
 from dataclasses import dataclass
@@ -198,4 +199,8 @@ class SimulatedProvider:
 
 
 def make_provider(kind: str) -> Provider:
-    return SimulatedProvider() if kind == "simulated" else GroqProvider()
+    if kind == "simulated":
+        # RA_SIM_LATENCY="0.6,1.6" slows the fake model down (used for demo recordings).
+        lo, hi = (float(x) for x in os.getenv("RA_SIM_LATENCY", "0.15,0.6").split(","))
+        return SimulatedProvider(latency=(lo, hi))
+    return GroqProvider()
